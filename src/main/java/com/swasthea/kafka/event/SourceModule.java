@@ -1,3 +1,4 @@
+// Copyright (c) 2023 Orglance Technologies LLP. All rights reserved.
 package com.swasthea.kafka.event;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
