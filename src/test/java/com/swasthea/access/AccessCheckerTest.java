@@ -53,6 +53,11 @@ class AccessCheckerTest {
 
         checker.requirePermission("u1", "org1", "pharmacy.stock:view");
         checker.requireScope("u1", "org1", AccessChecker.STORE, "store-main");
+        assertThat(client.getUserAccess("u1", "org1").getPartnerId()).isEqualTo("partner1");
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, AccessContext> partnerCache = (java.util.Map<String, AccessContext>)
+                org.springframework.test.util.ReflectionTestUtils.getField(client, "cache");
+        assertThat(partnerCache).containsKey("org1::partner1::u1");
 
         assertThatThrownBy(() -> checker.requirePermission("u1", "org1", "pharmacy.stock:receive"))
                 .isInstanceOf(AccessForbiddenException.class)
