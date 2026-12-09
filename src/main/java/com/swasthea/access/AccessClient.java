@@ -17,6 +17,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
  * Fetches and caches (60s TTL by default) a user's merged permissions and work-location
@@ -32,6 +35,7 @@ public class AccessClient {
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ConcurrentHashMap<String, AccessContext> cache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> partnerByTenantUser = new ConcurrentHashMap<>();
 
     public AccessClient(String authServiceBaseUrl, String internalServiceKey, long cacheTtlSeconds) {
         this(authServiceBaseUrl, internalServiceKey, Duration.ofSeconds(Math.max(cacheTtlSeconds, 1)),
@@ -52,27 +56,36 @@ public class AccessClient {
 
     public AccessContext getUserAccess(String userId, String organizationId) {
         if (userId == null || userId.isBlank()) {
-            return new AccessContext(null, organizationId, List.of(), Map.of(), Map.of(), clock.instant());
+            return new AccessContext(null, organizationId, null, List.of(), Map.of(), Map.of(), clock.instant());
         }
-        String cacheKey = (organizationId == null ? "" : organizationId) + "::" + userId;
+        String tenantUser = (organizationId == null ? "" : organizationId) + "::" + userId;
+        String forwardedPartnerId = currentPartnerHeader();
+        String knownPartnerId = partnerByTenantUser.get(tenantUser);
+        if (knownPartnerId != null) {
+            rejectPartnerMismatch(forwardedPartnerId, knownPartnerId);
+            AccessContext cached = cache.get(cacheKey(organizationId, knownPartnerId, userId));
+            if (cached != null && Duration.between(cached.getFetchedAt(), clock.instant()).compareTo(cacheTtl) < 0) return cached;
+        }
         Instant now = clock.instant();
-        AccessContext cached = cache.get(cacheKey);
-        if (cached != null && Duration.between(cached.getFetchedAt(), now).compareTo(cacheTtl) < 0) {
-            return cached;
-        }
-
         AccessContext fresh = fetchFromAuthService(userId, organizationId, now);
-        cache.put(cacheKey, fresh);
+        rejectPartnerMismatch(forwardedPartnerId, fresh.getPartnerId());
+        if (fresh.getPartnerId() != null && !fresh.getPartnerId().isBlank()) {
+            partnerByTenantUser.put(tenantUser, fresh.getPartnerId());
+            cache.put(cacheKey(organizationId, fresh.getPartnerId(), userId), fresh);
+        }
         return fresh;
     }
 
     public void evict(String organizationId, String userId) {
         if (userId == null) return;
-        cache.remove((organizationId == null ? "" : organizationId) + "::" + userId);
+        String tenantUser = (organizationId == null ? "" : organizationId) + "::" + userId;
+        String partnerId = partnerByTenantUser.remove(tenantUser);
+        if (partnerId != null) cache.remove(cacheKey(organizationId, partnerId, userId));
     }
 
     public void evictAll() {
         cache.clear();
+        partnerByTenantUser.clear();
     }
 
     private AccessContext fetchFromAuthService(String userId, String organizationId, Instant now) {
@@ -99,6 +112,7 @@ public class AccessClient {
             JsonNode root = objectMapper.readTree(body == null ? "{}" : body);
             String uid = root.hasNonNull("userId") ? root.get("userId").asText() : fallbackUserId;
             String orgId = root.hasNonNull("organizationId") ? root.get("organizationId").asText() : fallbackOrgId;
+            String partnerId = root.hasNonNull("partnerId") ? root.get("partnerId").asText() : null;
 
             Set<String> permissions = new LinkedHashSet<>();
             if (root.has("permissions") && root.get("permissions").isArray()) {
@@ -133,9 +147,27 @@ public class AccessClient {
                 }
             }
 
-            return new AccessContext(uid, orgId, permissions, labels, scopes, now);
+            return new AccessContext(uid, orgId, partnerId, permissions, labels, scopes, now);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to parse access payload from authService", ex);
+        }
+    }
+
+    private static String cacheKey(String organizationId, String partnerId, String userId) {
+        return (organizationId == null ? "" : organizationId) + "::" +
+                (partnerId == null ? "" : partnerId) + "::" + userId;
+    }
+
+    private static String currentPartnerHeader() {
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) return null;
+        HttpServletRequest request = attrs.getRequest();
+        String value = request.getHeader("X-Partner-Id");
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static void rejectPartnerMismatch(String forwardedPartnerId, String userPartnerId) {
+        if (forwardedPartnerId != null && !forwardedPartnerId.equals(userPartnerId)) {
+            throw new AccessForbiddenException("Partner header does not match the user's partner");
         }
     }
 

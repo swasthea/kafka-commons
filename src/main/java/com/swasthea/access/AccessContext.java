@@ -11,6 +11,7 @@ public class AccessContext {
 
     private final String userId;
     private final String organizationId;
+    private final String partnerId;
     private final Set<String> permissions;
     private final Map<String, String> permissionLabels;
     private final Map<String, Set<String>> scopes;
@@ -22,8 +23,19 @@ public class AccessContext {
                          Map<String, String> permissionLabels,
                          Map<String, ? extends Collection<String>> scopes,
                          Instant fetchedAt) {
+        this(userId, organizationId, null, permissions, permissionLabels, scopes, fetchedAt);
+    }
+
+    public AccessContext(String userId,
+                         String organizationId,
+                         String partnerId,
+                         Collection<String> permissions,
+                         Map<String, String> permissionLabels,
+                         Map<String, ? extends Collection<String>> scopes,
+                         Instant fetchedAt) {
         this.userId = userId;
         this.organizationId = organizationId;
+        this.partnerId = partnerId;
         this.permissions = permissions == null ? Set.of() : Collections.unmodifiableSet(new LinkedHashSet<>(permissions));
         this.permissionLabels = permissionLabels == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(permissionLabels));
         Map<String, Set<String>> scopeMap = new LinkedHashMap<>();
@@ -40,6 +52,7 @@ public class AccessContext {
 
     public String getUserId() { return userId; }
     public String getOrganizationId() { return organizationId; }
+    public String getPartnerId() { return partnerId; }
     public Set<String> getPermissions() { return permissions; }
     public Map<String, String> getPermissionLabels() { return permissionLabels; }
     public Map<String, Set<String>> getScopes() { return scopes; }

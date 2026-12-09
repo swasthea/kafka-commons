@@ -34,6 +34,7 @@ class AccessCheckerTest {
                 {
                   "userId": "u1",
                   "organizationId": "org1",
+                  "partnerId": "partner1",
                   "permissions": ["pharmacy", "pharmacy.stock:view"],
                   "permissionLabels": {
                     "pharmacy.stock:view": "View Stock",
@@ -75,5 +76,27 @@ class AccessCheckerTest {
         client.evict("org1", "u1");
         checker.requirePermission("u1", "org1", "pharmacy.stock:view");
         verify(rest, times(3)).exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class));
+    }
+
+    @Test
+    void rejectsPartnerHeaderThatDoesNotMatchUsersAuthServicePartner() {
+        RestTemplate rest = mock(RestTemplate.class);
+        String payload = "{\"userId\":\"u1\",\"organizationId\":\"org1\",\"partnerId\":\"partner1\",\"permissions\":[],\"scopes\":{}}";
+        when(rest.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(ResponseEntity.ok(payload));
+        AccessClient client = new AccessClient("http://auth.local", "svc-key", Duration.ofSeconds(60), rest, Clock.systemUTC());
+        AccessChecker checker = new AccessChecker(client);
+
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Partner-Id", "partner2");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            assertThatThrownBy(() -> checker.hasPermission("u1", "org1", "x"))
+                    .isInstanceOf(AccessForbiddenException.class)
+                    .hasMessageContaining("Partner header");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
     }
 }
