@@ -1,1 +1,2 @@
 com.swasthea.kafka.config.SwastheaKafkaAutoConfiguration
+com.swasthea.access.SwastheaAccessAutoConfiguration
